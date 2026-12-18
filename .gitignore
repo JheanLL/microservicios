@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+*.log
+.pid_*
+*.db
+.env
+.DS_Store
+
+# Material interno se distribuye fuera del proyecto.
+/desarrollo/
+/godeporte-desarrollo/

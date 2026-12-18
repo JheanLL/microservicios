@@ -1,0 +1,15 @@
+.git
+venv
+desarrollo
+*.pdf
+**/__pycache__
+**/*.pyc
+**/*.db
+**/*.log
+**/.env
+**/.env.*
+**/*.env
+**/.secrets
+**/*.secrets
+**/.credentials
+**/*.credentials
