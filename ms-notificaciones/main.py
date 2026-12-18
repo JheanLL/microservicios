@@ -1,4 +1,7 @@
 import sqlite3
+from contextlib import asynccontextmanager
+from threading import Event, Thread
+from common.events import RESERVATIONS, consume
 # Servicio de notificaciones con FastAPI y SQLite local.
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
@@ -15,7 +18,23 @@ PUERTO_SERVICIO = 8005
 
 init_db()
 
-app = FastAPI(title=f"{NOMBRE_SERVICIO} - GoDeporte")
+@asynccontextmanager
+async def lifespan(_app):
+    stop = Event()
+
+    def notify(event):
+        guardar_notificacion(event["reserva_id"], event["cliente_nombre"], "Reserva confirmada")
+
+    thread = Thread(target=consume, args=(RESERVATIONS, "godeporte-notificaciones", notify, stop), daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(5)
+
+
+app = FastAPI(title=f"{NOMBRE_SERVICIO} - GoDeporte", lifespan=lifespan)
 # Modelo de datos de entrada
 
 class NotificacionRequest(BaseModel):

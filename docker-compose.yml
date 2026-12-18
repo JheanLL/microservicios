@@ -1,44 +1,146 @@
+name: godeporte-lab
+
+x-python: &python
+  image: godeporte-lab:local
+  pull_policy: never
+  restart: unless-stopped
+
+x-kafka-env: &kafka-env
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-local:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 5
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS: 5
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+  KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 1500
+  KAFKA_LOG_CLEANER_BACKOFF_MS: 1000
+  KAFKA_LOG_DIRS: /var/lib/kafka/data
+  KAFKA_HEAP_OPTS: -Xms128m -Xmx384m
+  KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: 16777216
+  KAFKA_NUM_PARTITIONS: 3
+
+x-broker: &broker
+  image: apache/kafka:4.1.1
+  restart: unless-stopped
+  healthcheck:
+    test: [CMD-SHELL, '/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null']
+    interval: 15s
+    timeout: 12s
+    retries: 15
+    start_period: 10s
+
 services:
-  ms-pagos:
-    build:
-      context: .
-      dockerfile: ms-pagos/Dockerfile
-    ports: ["8003:8003"]
-    networks: [godeporte-network]
-
-  # Servicios independientes; SQLite local por servicio.
-  ms-reservas:
-    build:
-      context: .
-      dockerfile: ms-reservas/Dockerfile
-    ports: ["8001:8001"]
+  kafka-local:
+    <<: *broker
     environment:
-      MS_PAGOS_URL: http://ms-pagos:8003
-      MS_CANCHAS_URL: http://ms-canchas:8002
-      MS_NOTIFICACIONES_URL: http://ms-notificaciones:8005
-    networks: [godeporte-network]
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-local:9092
+    volumes: [kafka-1:/var/lib/kafka/data]
+  kafka-2:
+    <<: *broker
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092
+    volumes: [kafka-2:/var/lib/kafka/data]
+  kafka-3:
+    <<: *broker
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092
+    volumes: [kafka-3:/var/lib/kafka/data]
 
-  ms-canchas:
-    build:
-      context: .
-      dockerfile: ms-canchas/Dockerfile
-    ports: ["8002:8002"]
-    networks: [godeporte-network]
+  setup:
+    <<: *python
+    restart: 'no'
+    depends_on:
+      kafka-local: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    command: [python, -m, kafka.setup]
+    environment:
+      JWT_KEY_PATH: /keys/jwt.key
+    volumes: [keys:/keys]
+
+  gateway:
+    <<: *python
+    build: .
+    command: [uvicorn, gateway.gateway:app, --host, 0.0.0.0, --port, '8000', --no-access-log]
+    ports: ['127.0.0.1:8000:8000']
+    environment:
+      JWT_KEY_PATH: /keys/jwt.key
+    volumes: [keys:/keys:ro, lab-state:/laboratorio]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      ms-auth: {condition: service_started}
+      ms-canchas: {condition: service_started}
+      ms-reservas: {condition: service_started}
+      ms-pagos: {condition: service_started}
+      ms-notificaciones: {condition: service_started}
 
   ms-auth:
-    build:
-      context: .
-      dockerfile: ms-auth/Dockerfile
-    ports: ["8004:8004"]
-    networks: [godeporte-network]
+    <<: *python
+    command: [uvicorn, main:app, --app-dir, ms-auth, --host, 0.0.0.0, --port, '8004']
+    environment:
+      JWT_KEY_PATH: /keys/jwt.key
+      AUTH_DB_PATH: /data/auth.db
+    volumes: [keys:/keys:ro, auth:/data]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  ms-canchas:
+    <<: *python
+    command: [uvicorn, main:app, --app-dir, ms-canchas, --host, 0.0.0.0, --port, '5001']
+    environment:
+      CANCHAS_DB_PATH: /data/canchas.db
+    volumes: [canchas:/data]
+
+  ms-reservas:
+    <<: *python
+    command: [uvicorn, main:app, --app-dir, ms-reservas, --host, 0.0.0.0, --port, '5002']
+    environment:
+      MS_PAGOS_URL: http://ms-pagos:8003
+      RESERVAS_DB_PATH: /data/reservas.db
+    volumes: [reservas:/data]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  ms-pagos:
+    <<: *python
+    command: [uvicorn, main:app, --app-dir, ms-pagos, --host, 0.0.0.0, --port, '8003']
+    environment:
+      PAGOS_DB_PATH: /data/pagos.db
+    volumes: [pagos:/data]
+    depends_on:
+      setup: {condition: service_completed_successfully}
 
   ms-notificaciones:
-    build:
-      context: .
-      dockerfile: ms-notificaciones/Dockerfile
-    ports: ["8005:8005"]
-    networks: [godeporte-network]
+    <<: *python
+    command: [uvicorn, main:app, --app-dir, ms-notificaciones, --host, 0.0.0.0, --port, '8005']
+    environment:
+      NOTIFICACIONES_DB_PATH: /data/notificaciones.db
+    volumes: [notificaciones:/data]
+    depends_on:
+      setup: {condition: service_completed_successfully}
 
-networks:
-  godeporte-network:
-    driver: bridge
+volumes:
+  lab-state:
+  kafka-1:
+  kafka-2:
+  kafka-3:
+  keys:
+  auth:
+  canchas:
+  reservas:
+  pagos:
+  notificaciones:

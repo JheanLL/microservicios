@@ -23,6 +23,9 @@ def init_db() -> None:
                 tarifa REAL NOT NULL
             );
         """)
+        if not conn.execute("SELECT 1 FROM canchas LIMIT 1").fetchone():
+            conn.executemany("INSERT INTO canchas (nombre,tarifa) VALUES (?,?)",
+                             [("Fútbol 5", 60), ("Multiuso", 45), ("Vóley", 50)])
         conn.commit()
 
 
@@ -45,6 +48,12 @@ def listar_canchas() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute("SELECT id, nombre, tarifa FROM canchas ORDER BY id ASC").fetchall()
     return [dict(r) for r in rows]
+
+
+def obtener_cancha(cancha_id):
+    with get_connection() as conn:
+        row = conn.execute("SELECT id,nombre,tarifa FROM canchas WHERE id=?", (cancha_id,)).fetchone()
+        return dict(row) if row else None
 
 
 init_db()

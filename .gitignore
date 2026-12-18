@@ -1,12 +1,14 @@
-venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.db*
 *.log
-.pid_*
-*.db
-.env
+*.key
+.venv/
+venv/
+.env*
+*.env
+.secrets
+.credentials
 .DS_Store
-
-# Material interno se distribuye fuera del proyecto.
-/desarrollo/
-/godeporte-desarrollo/
+*.pdf
+/capturas/

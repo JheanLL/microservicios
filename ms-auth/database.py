@@ -1,5 +1,8 @@
 # Base de datos local SQLite para ms-auth (usuarios)
 import os
+import hashlib
+from hmac import compare_digest
+from secrets import token_hex
 import sqlite3
 
 DB_FILE = os.getenv(
@@ -24,14 +27,22 @@ def init_db() -> None:
                 password TEXT NOT NULL
             );
         """)
+        if "role" not in {row[1] for row in conn.execute("PRAGMA table_info(usuarios)")}:
+            conn.execute("ALTER TABLE usuarios ADD COLUMN role TEXT NOT NULL DEFAULT 'cliente'")
         conn.commit()
 
 
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000).hex()
+
+
 def crear_usuario(nombre: str, correo: str, password: str) -> dict:
+    salt = token_hex(16)
+    stored = f"pbkdf2${salt}${password_hash(password, salt)}"
     with get_connection() as conn:
         cursor = conn.execute(
             "INSERT INTO usuarios (nombre, correo, password) VALUES (?, ?, ?)",
-            (nombre.strip(), correo.strip().lower(), password),
+            (nombre.strip(), correo.strip().lower(), stored),
         )
         conn.commit()
         usuario_id = cursor.lastrowid
@@ -45,10 +56,22 @@ def crear_usuario(nombre: str, correo: str, password: str) -> dict:
 def autenticar_usuario(correo: str, password: str) -> dict | None:
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT usuario_id, nombre, correo FROM usuarios WHERE correo = ? AND password = ?",
-            (correo.strip().lower(), password),
+            "SELECT usuario_id, nombre, correo, role, password FROM usuarios WHERE correo = ?",
+            (correo.strip().lower(),),
         ).fetchone()
-    return dict(row) if row else None
+        if not row:
+            return None
+        user = dict(row)
+        stored = user.pop("password")
+        if stored.startswith("pbkdf2$"):
+            _, salt, digest = stored.split("$")
+            return user if compare_digest(password_hash(password, salt), digest) else None
+        if not compare_digest(password.encode(), stored.encode()):
+            return None
+        salt = token_hex(16)
+        upgraded = f"pbkdf2${salt}${password_hash(password, salt)}"
+        conn.execute("UPDATE usuarios SET password=? WHERE usuario_id=?", (upgraded, user["usuario_id"]))
+        return user
 
 
 init_db()

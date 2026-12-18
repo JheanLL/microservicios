@@ -1,0 +1,35 @@
+name: Verificar laboratorio Docker
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  laboratorio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: bash scripts/lab.sh preparar
+      - run: |
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/tienda/canchas -H 'X-API-KEY: clave2026' >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - run: bash scripts/lab.sh probar
+      - run: bash scripts/lab.sh degradacion
+      - run: bash scripts/lab.sh kafka cluster
+      - run: bash scripts/lab.sh kafka claves
+      - run: bash scripts/lab.sh kafka grupos
+      - run: bash scripts/lab.sh commit-manual
+      - run: bash scripts/lab.sh kafka transacciones
+      - run: bash scripts/lab.sh kafka compactacion
+      - run: bash scripts/lab.sh retencion
+      - run: bash scripts/lab.sh reintentos
+      - run: bash scripts/lab.sh failover
+      - if: failure()
+        run: docker compose logs --tail=45
+      - if: always()
+        run: docker compose down -v

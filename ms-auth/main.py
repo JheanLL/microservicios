@@ -9,6 +9,7 @@ from database import(
     get_connection
 )
 import sqlite3
+from common.security import issue
 
 
 NOMBRE_SERVICIO = "ms-auth"
@@ -88,5 +89,6 @@ def login(datos: LoginRequest):
 
     return {
         **usuario,
-        "mensaje": "Inicio de sesion exitoso"
+        "access_token": issue(usuario),
+        "token_type": "bearer"
     }

@@ -33,6 +33,10 @@ def init_db() -> None:
 def guardar_notificacion(reserva_id: int, cliente_nombre: str, mensaje: str) -> dict:
     fecha_envio = datetime.now().isoformat()
     with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT * FROM notificaciones WHERE reserva_id=?", (reserva_id,)).fetchone()
+        if existing:
+            return dict(existing)
         cursor = conn.execute(
             """
             INSERT INTO notificaciones (

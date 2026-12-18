@@ -28,21 +28,26 @@ def init_db() -> None:
                 estado TEXT NOT NULL
             );
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(reservas)")}
+        if "usuario_id" not in columns:
+            conn.execute("ALTER TABLE reservas ADD COLUMN usuario_id TEXT")
+        if "vence" not in columns:
+            conn.execute("ALTER TABLE reservas ADD COLUMN vence INTEGER")
+            conn.execute("UPDATE reservas SET vence=unixepoch()+600 WHERE estado='PENDIENTE'")
+        conn.executescript("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_horario_activo ON reservas(cancha_id, fecha, hora)
+                WHERE estado IN ('PENDIENTE','CONFIRMADA');
+            CREATE TABLE IF NOT EXISTS outbox (
+                id INTEGER PRIMARY KEY, clave TEXT NOT NULL, evento TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS reserva_evento AFTER UPDATE OF estado ON reservas
+            WHEN NEW.estado='CONFIRMADA' AND OLD.estado='PENDIENTE'
+            BEGIN
+                INSERT INTO outbox (clave, evento) VALUES (NEW.id,
+                    json_object('reserva_id', NEW.id, 'cliente_nombre', NEW.cliente_nombre));
+            END;
+        """)
         conn.commit()
-
-
-def existe_conflicto_horario(cancha_id: int, fecha: str, hora: str) -> bool:
-    with get_connection() as conn:
-        row = conn.execute(
-            """
-            SELECT 1 FROM reservas
-            WHERE cancha_id = ? AND fecha = ? AND hora = ?
-              AND estado IN ('PENDIENTE', 'CONFIRMADA')
-            LIMIT 1
-            """,
-            (cancha_id, fecha.strip(), hora.strip()),
-        ).fetchone()
-    return row is not None
 
 
 def crear_reserva(
@@ -52,15 +57,18 @@ def crear_reserva(
     fecha: str,
     hora: str,
     monto: float,
+    usuario_id: str,
 ) -> dict:
     with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE reservas SET estado='CANCELADA' WHERE estado='PENDIENTE' AND vence<=unixepoch()")
         cursor = conn.execute(
             """
             INSERT INTO reservas (
                 cancha_id, cancha_nombre, cliente_nombre,
-                fecha, hora, monto, estado
+                fecha, hora, monto, estado, usuario_id, vence
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'PENDIENTE')
+            VALUES (?, ?, ?, ?, ?, ?, 'PENDIENTE', ?, unixepoch()+600)
             """,
             (
                 cancha_id,
@@ -69,6 +77,7 @@ def crear_reserva(
                 fecha.strip(),
                 hora.strip(),
                 float(monto),
+                usuario_id,
             ),
         )
         conn.commit()
@@ -85,14 +94,21 @@ def obtener_reserva(reserva_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-def actualizar_estado_reserva(reserva_id: int, nuevo_estado: str) -> dict | None:
+def aplicar_pago(event):
+    estado = "CONFIRMADA" if event["estado"] == "APROBADO" else "CANCELADA"
     with get_connection() as conn:
-        conn.execute(
-            "UPDATE reservas SET estado = ? WHERE id = ?",
-            (nuevo_estado, reserva_id),
-        )
-        conn.commit()
-    return obtener_reserva(reserva_id)
+        conn.execute("""
+            UPDATE reservas SET estado=? WHERE id=? AND estado='PENDIENTE' AND vence>unixepoch()
+        """, (estado, event["reserva_id"]))
+
+
+def horas_ocupadas(cancha_id, fecha):
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT hora FROM reservas WHERE cancha_id=? AND fecha=?
+              AND (estado='CONFIRMADA' OR (estado='PENDIENTE' AND vence>unixepoch()))
+        """, (cancha_id, fecha)).fetchall()
+    return {row["hora"] for row in rows}
 
 
 init_db()

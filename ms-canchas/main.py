@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, constr
 import database as db
 
@@ -11,7 +11,7 @@ class Cancha(BaseModel):
 @app.get('/canchas/health')
 def salud():
     db.listar_canchas()
-    return dict(status='UP', service='ms-canchas', port=8002, database='sqlite')
+    return dict(status='UP', service='ms-canchas', port=5001, database='sqlite')
 
 @app.post('/canchas/', status_code=201)
 def crear(datos: Cancha):
@@ -20,3 +20,10 @@ def crear(datos: Cancha):
 @app.get('/canchas/')
 def listar():
     return db.listar_canchas()
+
+@app.get('/canchas/{cancha_id}')
+def consultar_cancha(cancha_id: int):
+    cancha = db.obtener_cancha(cancha_id)
+    if cancha is None:
+        raise HTTPException(404, "Cancha no encontrada")
+    return cancha

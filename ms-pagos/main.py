@@ -3,10 +3,12 @@
 import uuid
 from typing import Optional, Literal
 from fastapi import FastAPI, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
+from common.events import PAYMENTS
+from common.outbox import outbox_lifespan
 from pydantic import BaseModel, Field, field_validator
 from database import (
     PagoYaAprobadoError,
+    get_connection,
     guardar_pago,
     init_db,
     listar_pagos,
@@ -20,17 +22,8 @@ init_db()
 app = FastAPI(
     title="ms-pagos - GoDeporte",
     description="Servicio de procesamiento y registro de pagos con base de datos local SQLite.",
-    version="1.0"
+    version="1.0", lifespan=outbox_lifespan(get_connection, PAYMENTS)
 )
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 class SolicitudPago(BaseModel):
     reserva_id: int = Field(gt=0)

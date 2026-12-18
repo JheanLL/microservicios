@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoDeporte local</title>
+<style>
+body{font:16px system-ui;background:#eef4f1;color:#183226;max-width:760px;margin:36px auto;padding:0 16px}
+section{background:white;border:1px solid #cfe0d6;border-radius:12px;padding:18px;margin:15px 0}
+form{display:flex;flex-wrap:wrap;gap:10px}
+input,select,button{font:inherit;padding:8px;border:1px solid #a0b8aa;border-radius:6px}
+button{background:#20583e;color:white;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h1>GoDeporte</h1>
+<p>Laboratorio local · <a href="/docs">API del Gateway</a></p>
+<section>
+<h2>Cuenta de prueba</h2>
+<form id="account">
+<input name="nombre" aria-label="Nombre" value="Cliente demo" required>
+<input name="correo" aria-label="Correo" type="email" value="cliente@example.test" required>
+<input name="password" aria-label="Contraseña" type="password" autocomplete="current-password" required>
+<button value="registro">Registrar</button><button value="login">Entrar</button>
+<button type="button" id="logout">Salir</button>
+</form>
+</section>
+<section>
+<h2>Reserva y pago simulado</h2>
+<form id="booking">
+<select id="court" aria-label="Cancha" required></select>
+<input id="date" type="date" aria-label="Fecha" required>
+<select id="hour" aria-label="Horario" required></select>
+<button type="button" id="availability">Consultar horarios</button>
+<button>Reservar</button>
+</form>
+<p><button id="pay" disabled>Simular aprobación</button></p>
+</section>
+<pre id="output" role="status" aria-live="polite"></pre>
+<script>
+let token, reservation
+const byId = id => document.getElementById(id)
+const option = (value, name) => new Option(name, value)
+const show = value => byId('output').textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+async function api(path, method='GET', data) {
+  const response = await fetch(path, {method, headers: {
+    'X-API-KEY': 'clave2026', 'Content-Type': 'application/json',
+    ...(token ? {Authorization: 'Bearer ' + token} : {}),
+  }, body: data ? JSON.stringify(data) : undefined})
+  const result = await response.json()
+  if (!response.ok) throw Error(response.status + ' ' + JSON.stringify(result.detail))
+  return result
+}
+function handle(action) {
+  return async event => {
+    event.preventDefault()
+    try { await action(event) } catch (error) { show(error.message) }
+  }
+}
+async function loadAvailability() {
+  const result = await api('/tienda/cancha-detalle/' + byId('court').value + '?fecha=' + byId('date').value)
+  byId('hour').replaceChildren(...(result.horarios || []).map(hour => option(hour,hour)))
+  show(result)
+}
+byId('date').value = new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Lima'}).format(new Date())
+byId('availability').onclick = handle(loadAvailability)
+byId('court').onchange = handle(loadAvailability)
+byId('date').onchange = handle(loadAvailability)
+byId('account').onsubmit = handle(async event => {
+  const action = event.submitter.value
+  const result = await api('/auth/' + action,'POST',Object.fromEntries(new FormData(event.target)))
+  if (result.access_token) token = result.access_token
+  show(result.access_token ? {rol:result.role, sesion:'Activa'} : {registro:'Cuenta creada'})
+})
+byId('logout').onclick = handle(async () => {
+  await api('/auth/logout','POST')
+  token = reservation = undefined
+  byId('pay').disabled = true
+  show('Sesión cerrada')
+})
+byId('booking').onsubmit = handle(async () => {
+  const data = {cancha_id:Number(byId('court').value),fecha:byId('date').value,hora:byId('hour').value}
+  reservation = (await api('/reservas/','POST',data)).reserva
+  byId('pay').disabled = false
+  show(reservation)
+})
+byId('pay').onclick = handle(async () => {
+  byId('pay').disabled = true
+  try {
+    await api('/reservas/' + reservation.id + '/pagar','POST',{simulacion_resultado:'forzar_aprobado'})
+    show('Procesando el pago simulado…')
+    for (let attempt=0; attempt<20; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 500))
+      const result = await api('/reservas/' + reservation.id)
+      if (result.estado !== 'PENDIENTE') {show(result); return}
+    }
+    show('El pago sigue pendiente. Consulta la reserva desde la API.')
+  } catch (error) {
+    byId('pay').disabled = false
+    throw error
+  }
+})
+api('/tienda/canchas').then(courts => {
+  byId('court').replaceChildren(...courts.map(court => option(court.id,court.nombre)))
+  return loadAvailability()
+}).catch(error => show(error.message))
+</script>
+</html>

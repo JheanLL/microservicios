@@ -39,6 +39,17 @@ def init_db() -> None:
             ON pagos (reserva_id)
             WHERE estado = 'APROBADO';
         """)
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS outbox (
+                id INTEGER PRIMARY KEY, clave TEXT NOT NULL, evento TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS pago_evento AFTER INSERT ON pagos
+            BEGIN
+                INSERT INTO outbox (clave, evento) VALUES (NEW.reserva_id,
+                    json_object('reserva_id', NEW.reserva_id, 'estado', NEW.estado,
+                                'transaccion_id', NEW.transaccion_id));
+            END;
+        """)
         conn.commit()
 
 
