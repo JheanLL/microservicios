@@ -42,8 +42,8 @@ def main():
         reservation = request(client, "POST", "/reservas/", 201, headers=headers, json=payload)["reserva"]
         request(client, "POST", "/reservas/", 409, headers=headers, json=payload)
         route = f"/reservas/{reservation['id']}"
-        request(client, "POST", route + "/pagar", 202, headers=headers,
-                json={"simulacion_resultado": "forzar_aprobado"})
+        payment = request(client, "POST", route + "/pagar", 202, headers=headers,
+                          json={"simulacion_resultado": "forzar_aprobado"})["detalle_pago"]
         for _ in range(120):
             status = client.get(route, headers=headers)
             assert status.status_code == 200, status.text
@@ -56,6 +56,7 @@ def main():
         request(client, "POST", "/auth/logout", 200, headers=headers)
         request(client, "GET", "/api/perfil", 401, headers=headers)
         print("Flujo HTTP, pago → Kafka → reserva y revocación verificados.")
+        return payment
 
 
 if __name__ == "__main__":

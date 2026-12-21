@@ -1,6 +1,6 @@
 # Prácticas del curso en GoDeporte
 
-Ejecuta los comandos desde la raíz después de iniciar el laboratorio. Los topics de negocio son `godeporte-pagos` y `godeporte-reservas`. Los topics con nombres del PDF se usan para demostrar Kafka sin afectar las reservas.
+Ejecuta los comandos desde la raíz después de iniciar el laboratorio. Los topics de negocio son `godeporte-pagos` y `godeporte-reservas`. La retención de un minuto se aplica a `godeporte-pagos` en el laboratorio. Las demás prácticas usan los topics indicados en la tabla.
 
 ## Kafka
 
@@ -10,7 +10,7 @@ Ejecuta los comandos desde la raíz después de iniciar el laboratorio. Los topi
 | 2. Topic y claves | `bash scripts/lab.sh kafka cluster` y `bash scripts/lab.sh kafka claves` | `pedidos` tiene 3 particiones y RF 2. Las diez claves se publican. Repetir `pedido-1` conserva su partición y aumenta su offset. |
 | 3. Grupos y rebalance | `bash scripts/lab.sh kafka claves` y `bash scripts/lab.sh kafka grupos` | El grupo `billing` se reparte las particiones con dos consumidores y luego con tres. |
 | 4. Elección de líder | `bash scripts/lab.sh failover` | Se confirma un mensaje con `acks=all`, se detiene al líder, aparece un nuevo líder y, tras reincorporar el broker y recuperar el ISR, se comprueba que el mensaje sigue visible. Mientras queden menos de dos ISR en esa partición, las escrituras con `acks=all` pueden fallar. |
-| 5. Retención | `bash scripts/lab.sh retencion` | La configuración muestra `retention.ms=60000` y el contador muestra cuándo el offset original desaparece. El borrado depende del ciclo de limpieza del broker. |
+| 5. Retención | `bash scripts/lab.sh retencion` | El Gateway simula un pago y se confirma la reserva. El comando muestra `godeporte-pagos` con `retention.ms=60000`, la transacción y el offset del evento. El contador sigue el primer offset disponible hasta que el evento queda fuera del rango de lectura. |
 | 6. Compactación | `bash scripts/lab.sh kafka compactacion` | Tras producir `free` y `pro` para la misma clave, el consumidor observa solo `pro`. |
 | 7. Commit manual | `bash scripts/lab.sh commit-manual` | El proceso se corta antes del commit y el mismo offset reaparece. SQLite deduplica el efecto y luego se confirma el lote. |
 | 8. Idempotencia | `bash scripts/lab.sh reintentos` | Se pausa brevemente al líder. El productor con `enable.idempotence=true`, `retries=5` y `delivery.timeout.ms=9000` intenta recuperar la entrega. La clave de la prueba aparece una sola vez. |

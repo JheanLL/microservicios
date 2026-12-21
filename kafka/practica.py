@@ -10,7 +10,7 @@ from uuid import uuid4
 from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
 from confluent_kafka.admin import AdminClient, ConfigResource
 
-from common.events import BROKERS, producer, publish
+from common.events import BROKERS, PAYMENTS, producer, publish
 
 
 def admin():
@@ -61,26 +61,46 @@ def claves():
 
 
 def retencion():
-    client = producer()
-    record = publish(client, "retencion-1min", uuid4().hex, {"practica": "retención"})
-    part = TopicPartition(record.topic(), record.partition())
+    from tests.integracion import main as comprobar_pago
+
     cluster_admin = admin()
-    config = cluster_admin.describe_configs([ConfigResource("TOPIC", part.topic)])
-    settings = next(iter(config.values())).result()
+    config = ConfigResource("TOPIC", PAYMENTS)
+    settings = cluster_admin.describe_configs([config])[config].result()
     assert settings["retention.ms"].value == "60000"
-    print(f"topic={part.topic} retention.ms=60000 offset_original={record.offset()}")
-    start = time.monotonic()
-    with consumer("verificar-retencion") as probe:
+    assert settings["cleanup.policy"].value == "delete"
+    partitions = cluster_admin.list_topics(PAYMENTS, timeout=5).topics[PAYMENTS].partitions
+    with consumer(f"verificar-retencion-{uuid4().hex}", **{"auto.offset.reset": "error"}) as probe:
+        # Empezar donde termina cada partición para leer solo eventos nuevos.
+        starts = []
+        for partition in partitions:
+            part = TopicPartition(PAYMENTS, partition)
+            _, high = probe.get_watermark_offsets(part, timeout=5)
+            starts.append(TopicPartition(PAYMENTS, partition, high))
+        probe.assign(starts)
+
+        payment = comprobar_pago()
+        transaction = payment["transaccion_id"]
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            record = read(probe, seconds=max(0.5, deadline - time.monotonic()))
+            if json.loads(record.value())["transaccion_id"] == transaction:
+                break
+        else:
+            raise AssertionError("No se encontró el resultado del pago simulado en Kafka.")
+
+        part = TopicPartition(PAYMENTS, record.partition())
+        start = time.monotonic()
+        print(f"topic={PAYMENTS} retention.ms=60000 partición={part.partition} "
+              f"reserva={payment['reserva_id']} transacción={transaction} offset_original={record.offset()}")
         for second in range(95):
-            if second:
-                time.sleep(max(0, start + second - time.monotonic()))
-            if second in (2, 61):
-                publish(client, part.topic, f"roll-{uuid4().hex}", {"segmento": second})
+            time.sleep(max(0, start + second - time.monotonic()))
             low, high = probe.get_watermark_offsets(part, timeout=5)
-            print(f"T+{second:02d}s earliest={low} latest={high} original={'disponible' if low<=record.offset() else 'eliminado'}")
-            if second >= 60 and low > record.offset():
+            removed = low > record.offset()
+            print(f"T+{second:02d}s earliest={low} latest={high} "
+                  f"original={'eliminado' if removed else 'disponible'}")
+            if removed:
                 return
-    raise AssertionError("No avanzó el comienzo del log de retención.")
+    raise AssertionError("El offset del pago sigue disponible después de la retención.")
 
 
 def compactacion():
