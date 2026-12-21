@@ -9,7 +9,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config --quiet
-      - run: bash scripts/lab.sh preparar
+      - run: |
+          docker compose pull kafka-local kafka-2 kafka-3
+          docker compose build gateway
+          docker compose up -d --no-build
       - run: |
           for attempt in {1..30}; do
             if curl -fsS http://127.0.0.1:8000/tienda/canchas -H 'X-API-KEY: clave2026' >/dev/null; then
@@ -18,17 +21,76 @@ jobs:
             sleep 1
           done
           exit 1
-      - run: bash scripts/lab.sh probar
-      - run: bash scripts/lab.sh degradacion
-      - run: bash scripts/lab.sh kafka cluster
-      - run: bash scripts/lab.sh kafka claves
-      - run: bash scripts/lab.sh kafka grupos
-      - run: bash scripts/lab.sh commit-manual
-      - run: bash scripts/lab.sh kafka transacciones
-      - run: bash scripts/lab.sh kafka compactacion
-      - run: bash scripts/lab.sh retencion
-      - run: bash scripts/lab.sh reintentos
-      - run: bash scripts/lab.sh failover
+      - run: |
+          docker compose exec -T gateway python -m tests.seguridad
+          docker compose exec -T gateway python -m tests.integracion
+      - run: |
+          trap 'docker compose start ms-reservas >/dev/null' EXIT
+          docker compose stop ms-reservas
+          docker compose exec -T gateway python -m tests.degradacion
+      - run: docker compose exec -T gateway python -m kafka.practica cluster
+      - run: docker compose exec -T gateway python -m kafka.practica claves
+      - run: docker compose exec -T gateway python -m kafka.practica grupos
+      - run: |
+          code=0
+          docker compose exec -T -e LAB_RUN=commit-ci gateway python -m kafka.practica crash || code=$?
+          test "$code" = 73
+          docker compose exec -T -e LAB_RUN=commit-ci gateway python -m kafka.practica commit-manual
+      - run: docker compose exec -T gateway python -m kafka.practica transacciones
+      - run: docker compose exec -T gateway python -m kafka.practica compactacion
+      - run: docker compose exec -T gateway python -m kafka.practica retencion
+      - name: Reintentos y elección de líder
+        run: |
+          broker_lider() {
+            docker compose exec -T kafka-local /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic pedidos |
+              awk '/Partition:[[:space:]]+0[[:space:]]/ {for (i=1;i<NF;i++) if ($i=="Leader:") print $(i+1)}'
+          }
+
+          servicio_broker() {
+            case "$1" in
+              1) echo kafka-local ;;
+              2|3) echo "kafka-$1" ;;
+              *) return 1 ;;
+            esac
+          }
+
+          prueba() {
+            docker compose exec -T gateway python -m kafka.practica "$@"
+          }
+
+          leader=$(broker_lider)
+          service=$(servicio_broker "$leader")
+          log=$(mktemp)
+          trap 'docker compose unpause "$service" >/dev/null 2>&1 || true; rm -f "$log"' EXIT
+          docker compose exec -T -e LAB_KAFKA_DEBUG=1 gateway python -m kafka.practica reintento reintento-ci >"$log" 2>&1 &
+          producer_pid=$!
+          for attempt in {1..50}; do
+            if grep -qF 'Productor listo para la pausa' "$log"; then break; fi
+            if [[ "$attempt" == 50 ]] || ! kill -0 "$producer_pid" 2>/dev/null; then
+              tail -20 "$log"
+              exit 1
+            fi
+            sleep 0.2
+          done
+          docker compose pause "$service"
+          sleep 5
+          docker compose unpause "$service"
+          wait "$producer_pid" || { tail -20 "$log"; exit 1; }
+          grep -im 2 -E 'timed out ProduceRequest|Message timed out|retrying' "$log"
+          grep -F 'productor idempotente' "$log"
+          prueba contar reintento-ci 1
+          rm -f "$log"
+          trap - EXIT
+
+          leader=$(broker_lider)
+          service=$(servicio_broker "$leader")
+          prueba failover failover-ci
+          trap 'docker compose start "$service" >/dev/null' EXIT
+          docker compose kill "$service"
+          prueba esperar-lider "$leader"
+          docker compose start "$service"
+          prueba esperar-isr
+          prueba contar failover-ci 1
       - if: failure()
         run: docker compose logs --tail=45
       - if: always()
