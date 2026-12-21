@@ -43,7 +43,7 @@ Usa una clave nueva en cada repetición. Los comandos publican un mensaje, provo
 
 ### Commit manual
 
-Usa el mismo valor de `LAB_RUN` en las dos llamadas. El primer comando termina intencionalmente con código 73 tras guardar el efecto y antes del commit del offset. El segundo consume de nuevo y confirma el offset sin duplicar el efecto. Usa un valor nuevo al repetir.
+Usa el mismo valor de `LAB_RUN` en las dos llamadas. El primer comando termina intencionalmente con código 23 tras guardar el efecto y antes del commit del offset. El segundo consume de nuevo y confirma el offset sin duplicar el efecto. Usa un valor nuevo al repetir.
 
 ```console
 docker compose exec -T -e LAB_RUN=commit-clase gateway python -m kafka.practica crash

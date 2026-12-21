@@ -34,7 +34,7 @@ jobs:
       - run: |
           code=0
           docker compose exec -T -e LAB_RUN=commit-ci gateway python -m kafka.practica crash || code=$?
-          test "$code" = 73
+          test "$code" = 23
           docker compose exec -T -e LAB_RUN=commit-ci gateway python -m kafka.practica commit-manual
       - run: docker compose exec -T gateway python -m kafka.practica transacciones
       - run: docker compose exec -T gateway python -m kafka.practica compactacion
