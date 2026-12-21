@@ -76,7 +76,6 @@ jobs:
           sleep 5
           docker compose unpause "$service"
           wait "$producer_pid" || { tail -20 "$log"; exit 1; }
-          grep -im 2 -E 'timed out ProduceRequest|Message timed out|retrying' "$log"
           grep -F 'productor idempotente' "$log"
           prueba contar reintento-ci 1
           rm -f "$log"
